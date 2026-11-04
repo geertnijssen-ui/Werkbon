@@ -24,12 +24,22 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
   if (req.mode === "navigate") {
-    /* pagina: eerst netwerk (nieuwste versie), anders de bewaarde kopie */
-    e.respondWith(fetch(req).then(r => {
-      const kopie = r.clone();
-      caches.open(VERSIE).then(c => c.put("index.html", kopie));
-      return r;
-    }).catch(() => caches.match("index.html")));
+    /* pagina: eerst netwerk (nieuwste versie), maar alleen bewaren als het echt de app is.
+       Een foutpagina of een pagina van Netlify mag de bewaarde app nooit vervangen.
+       Traag of geen netwerk: na 3 seconden de bewaarde app tonen. */
+    const bewaard = () => caches.match("index.html");
+    const netwerk = fetch(req).then(r => {
+      if (!r.ok || r.redirected) throw new Error("geen app");
+      return r.clone().text().then(t => {
+        if (t.indexOf("WBStore.init") < 0) throw new Error("geen app");
+        const kopie = r.clone();
+        caches.open(VERSIE).then(c => c.put("index.html", kopie));
+        return r;
+      });
+    });
+    const wacht = new Promise(klaar => setTimeout(klaar, 3000)).then(bewaard);
+    e.respondWith(Promise.race([netwerk.catch(() => bewaard().then(c => c || Promise.reject())), wacht.then(c => c || netwerk)])
+      .then(r => r || netwerk).catch(() => fetch(req)));
     return;
   }
   /* Excel-lezer: pas laden bij eerste gebruik, bewaard over updates heen */
