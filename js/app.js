@@ -296,7 +296,14 @@ function App() {
         });
         setMelding("OK");
     };
-    const maakBackup = () => bestandDownload({ versie: VERSIE, settings, klanten, bonnen, gebruikt }, "werkbon-backup-" + new Date().toISOString().slice(0, 10) + ".json");
+    /* back-up van alles: bonnen, klanten, instellingen, uren en timesheet-instellingen, aankopen, planning en verlof */
+    const NIET_IN_BACKUP = ["toegang", "demoBackup", "planTech", "introGezien", "settings", "klanten", "bonnen", "gebruikt"];
+    const maakBackup = () => {
+        if (demo) { setMelding("Stop eerst de demo, anders zit de demo in je back-up"); return; }
+        const extra = {};
+        Object.keys(WBStore.cache).filter(k => k.indexOf("wb_") === 0 && NIET_IN_BACKUP.indexOf(k.slice(3)) < 0).forEach(k => { extra[k.slice(3)] = WBStore.cache[k]; });
+        bestandDownload({ versie: VERSIE, settings, klanten, bonnen, gebruikt, extra }, "werkbon-backup-" + new Date().toISOString().slice(0, 10) + ".json");
+    };
     const herstelBackup = (data) => {
         if (!window.confirm(T.backupVraag))
             return;
@@ -308,6 +315,13 @@ function App() {
             setBonnen(data.bonnen);
         if (data.gebruikt)
             setGebruikt(data.gebruikt);
+        if (data.extra && typeof data.extra === "object") {
+            /* uren, planning, verlof, ...: wegschrijven en de app herladen zodat elk scherm ze opnieuw inleest */
+            Object.keys(data.extra).filter(k => NIET_IN_BACKUP.indexOf(k) < 0).forEach(k => LS.set(k, data.extra[k]));
+            setMelding("Back-up teruggezet");
+            setTimeout(() => location.reload(), 1200);
+            return;
+        }
         setMelding("OK");
     };
     /* ---------- schermen ---------- */
