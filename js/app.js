@@ -296,8 +296,41 @@ function App() {
         });
         setMelding("OK");
     };
-    const maakBackup = () => bestandDownload({ versie: VERSIE, settings, klanten, bonnen, gebruikt }, "werkbon-backup-" + new Date().toISOString().slice(0, 10) + ".json");
+    /* back-up: alle eigen gegevens van de app (werkbonnen, klanten, instellingen, uren, aankopen, planner).
+       Tijdens de demo staan de eigen gegevens in demoBackup; die gaan in de back-up, niet de voorbeeldgegevens. */
+    const BACKUP_EXTRA = ["uren", "urenParams", "urenJaar", "urenNaam", "urenMail", "aankopen", "planning", "techniekers", "verlof", "goedkeurders"];
+    const maakBackup = () => {
+        const d = LS.get("demoBackup");
+        const data = { versie: VERSIE, gemaakt: new Date().toISOString(), settings: d ? Object.assign({}, settings, { planner: !!d.planner }) : settings,
+            klanten: d ? d.klanten || [] : klanten, bonnen: d ? d.bonnen || [] : bonnen, gebruikt: d ? d.gebruikt || [] : gebruikt };
+        BACKUP_EXTRA.forEach(k => { const v = d && k in d ? d[k] : LS.get(k); if (v !== undefined && v !== null) data[k] = v; });
+        const nUren = Object.keys(data.uren || {}).length;
+        const klaar = () => {
+            LS.set("laatsteBackup", new Date().toISOString()); setBackupTik(t => t + 1);
+            setMelding("Back-up: " + data.bonnen.length + " bonnen, " + data.klanten.length + " klanten, " + nUren + " dagen uren" + (d ? " (je eigen gegevens, zonder demo)" : ""));
+        };
+        /* altijd dezelfde naam, zodat je in Bestanden / iCloud Drive de vorige kunt vervangen.
+           iPhone: deelmenu met "Bewaar in Bestanden"; elders (of als delen niet kan) gewoon downloaden. */
+        const naam = "werkbon-backup.json";
+        const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        let bestand = null;
+        try { bestand = new File([JSON.stringify(data, null, 2)], naam, { type: "application/json" }); } catch (e) {}
+        if (isIos && bestand && navigator.canShare && navigator.canShare({ files: [bestand] })) {
+            navigator.share({ files: [bestand], title: naam }).then(klaar).catch(e => { if (!e || e.name !== "AbortError") { bestandDownload(data, naam); klaar(); } });
+            return;
+        }
+        bestandDownload(data, naam);
+        klaar();
+    };
+    /* herinnering op het beginscherm: twee keer per week (na 3 dagen zonder back-up); "Later" schuift een dag op */
+    const [backupTik, setBackupTik] = useState(0);
+    const dagenSinds = iso => iso ? (Date.now() - new Date(iso).getTime()) / 864e5 : Infinity;
+    const laatsteBackup = LS.get("laatsteBackup", "");
+    const heeftGegevens = bonnen.length > 0 || Object.keys(LS.get("uren", {}) || {}).length > 0;
+    const backupNodig = !demo && heeftGegevens && dagenSinds(laatsteBackup) >= 3 && dagenSinds(LS.get("backupLater", "")) >= 1;
     const herstelBackup = (data) => {
+        if (!data || typeof data !== "object" || Array.isArray(data)) { setMelding("Dit is geen back-upbestand"); return; }
+        if (LS.get("demoBackup")) { setMelding("Stop eerst de demo en herstel dan de back-up"); return; }
         if (!window.confirm(T.backupVraag))
             return;
         if (data.settings)
@@ -308,7 +341,9 @@ function App() {
             setBonnen(data.bonnen);
         if (data.gebruikt)
             setGebruikt(data.gebruikt);
-        setMelding("OK");
+        /* oudere back-ups hebben geen uren of planner: wat ontbreekt blijft zoals het op het toestel staat */
+        BACKUP_EXTRA.forEach(k => { if (data[k] !== undefined && data[k] !== null) LS.set(k, data[k]); });
+        setMelding(data.uren ? "Back-up hersteld, ook de uren" : "Back-up hersteld (oude back-up zonder uren: je uren blijven zoals ze waren)");
     };
     /* ---------- schermen ---------- */
     const klant = klanten.find(k => k.id === (bon && bon.klantId));
@@ -384,6 +419,13 @@ function App() {
                 p.adres ? React.createElement("span", { className: "klein" }, p.adres) : null,
                 React.createElement(window.NavKnoppen, { adres: p.adres }),
                 React.createElement("button", { className: "btn", onClick: () => startBon(p) }, "Start werkbon")))) : null,
+        backupNodig ? React.createElement("div", { className: "wachtblok backupHerinnering" },
+            React.createElement("b", null, "Tijd voor een back-up"),
+            React.createElement("span", { className: "klein" }, laatsteBackup ? "Je laatste back-up is van " + Math.floor(dagenSinds(laatsteBackup)) + " dagen geleden." : "Je hebt nog geen back-up gemaakt.",
+                " Bewaar hem in Bestanden of iCloud Drive; kies daar Vervang om de vorige te overschrijven."),
+            React.createElement("div", { className: "rijtje" },
+                React.createElement("button", { className: "btn", onClick: maakBackup }, "Back-up bewaren"),
+                React.createElement("button", { className: "btn grijs", onClick: () => { LS.set("backupLater", new Date().toISOString()); setBackupTik(t => t + 1); } }, "Later"))) : null,
         teVerzenden > 0 ? React.createElement("div", { className: "wachtblok" },
             React.createElement("b", null, T.wachtTitel + " (" + bonnen.filter(x => x.teVerzenden).length + ")"),
             online ? bonnen.filter(x => x.teVerzenden).map(x => React.createElement("button", { key: x.id, className: "btn", onClick: () => deelBon(x) }, T.verzendNu + " N° " + x.nr + (x.klantNaam ? " · " + x.klantNaam : "")))
